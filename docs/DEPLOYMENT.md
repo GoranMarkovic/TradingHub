@@ -2,6 +2,8 @@
 
 ## Release checklist
 
+If the registry accepts only one image during a release, retry the same tag. Publication preserves an existing image tag and checks both remote manifests before creating the release. Never reuse a published version for different code.
+
 If an initial push creates the workflow and the tag together, check the Actions page for a tag run. If missing, run TradingHub manually from main with the existing release tag. The manual job checks the selected commit against the tag and main history before building the tagged source.
 
 Push a reviewed semantic version tag to publish. The tag workflow runs the test suites, publishes the web and runner images to GHCR and then creates the GitHub release. Verify the release job before installation. Signed configurations and the public verification key travel separately. Keep the private signing key on the desktop.
