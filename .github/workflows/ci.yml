@@ -1,5 +1,15 @@
 name: TradingHub
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing reviewed version tag to publish
+        required: true
+        type: string
+env:
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -7,7 +17,18 @@ jobs:
       contents: read
       packages: write
     steps:
+      - if: github.event_name == 'workflow_dispatch'
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          fetch-depth: 0
+      - if: github.event_name == 'workflow_dispatch'
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -17,20 +38,20 @@ jobs:
           docker build -t local-runner trading
           docker run --rm --entrypoint python local-runner /app/test_indicators.py
           docker run --rm --entrypoint python -e PYTHONPYCACHEPREFIX=/tmp/compiled local-runner -m compileall -q /app
-      - if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+      - if: (startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push') || github.event_name == 'workflow_dispatch'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for target in web runner
           do
-            image="ghcr.io/${GITHUB_REPOSITORY,,}-$target:$GITHUB_REF_NAME"
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$target:$RELEASE_TAG"
             docker tag local-$target "$image"
             docker push "$image"
           done
   release:
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: (startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -40,17 +61,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           repo="${GITHUB_REPOSITORY,,}"
           cat > notes.md <<EOF
-          TradingHub $GITHUB_REF_NAME supports desktop research and signed Pulse v7 profiles for a private paper trading server.
+          TradingHub $RELEASE_TAG supports desktop research and signed Pulse v7 profiles for a private paper trading server.
 
-          - Web image \`ghcr.io/$repo-web:$GITHUB_REF_NAME\`
-          - Runner image \`ghcr.io/$repo-runner:$GITHUB_REF_NAME\`
+          - Web image \`ghcr.io/$repo-web:$RELEASE_TAG\`
+          - Runner image \`ghcr.io/$repo-runner:$RELEASE_TAG\`
 
-          [Installation and recovery guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/DEPLOYMENT.md)
+          [Installation and recovery guide](https://github.com/$GITHUB_REPOSITORY/blob/$RELEASE_TAG/docs/DEPLOYMENT.md)
 
           Import signed profiles separately and verify the desktop public key before starting paper runs.
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "TradingHub $GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "TradingHub $RELEASE_TAG" --notes-file notes.md

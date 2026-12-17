@@ -2,6 +2,8 @@
 
 ## Release checklist
 
+If an initial push creates the workflow and the tag together, check the Actions page for a tag run. If missing, run TradingHub manually from main with the existing release tag. The manual job checks the selected commit against the tag and main history before building the tagged source.
+
 Push a reviewed semantic version tag to publish. The tag workflow runs the test suites, publishes the web and runner images to GHCR and then creates the GitHub release. Verify the release job before installation. Signed configurations and the public verification key travel separately. Keep the private signing key on the desktop.
 
 Use the development Compose commands in README on the desktop only. Set HUB_RELEASE to the intended immutable tag (for example v1.0.0) before rebuilding web and runner. Recreate the research worker and web on that release between experiments. Keep the desktop keys volume private and backed up. It holds the P-256 signing key alongside the ASP.NET keys. The VM only receives the public key. Use distinct credentials on the two machines.
