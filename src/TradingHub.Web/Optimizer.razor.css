@@ -1,0 +1,7 @@
+.scroll {overflow-x:auto;margin-top:14px}
+table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td {text-align:right;padding:12px;border-bottom:1px solid #27323d}
+th {font-size:13px;color:#a9bbc8}
+th:first-child,td:first-child {text-align:left}
+.focus {background:#193732;color:#8cf7d9}
+section p {max-width:76ch;line-height:1.5}

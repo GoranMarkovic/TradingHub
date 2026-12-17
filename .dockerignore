@@ -1,0 +1,9 @@
+**/bin
+**/obj
+.git
+.vs
+.env
+.local
+*.pk8
+*.approved
+*.board

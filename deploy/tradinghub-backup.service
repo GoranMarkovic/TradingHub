@@ -1,0 +1,12 @@
+[Unit]
+Description=Snapshot TradingHub paper state
+RequiresMountsFor=/mnt/tradinghub-backups
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tradinghub
+Environment=BACKUP_DIR=/mnt/tradinghub-backups
+ExecStartPre=/usr/bin/mountpoint -q /mnt/tradinghub-backups
+ExecStart=/usr/bin/bash deploy/scripts/backup.sh
+TimeoutStartSec=30min

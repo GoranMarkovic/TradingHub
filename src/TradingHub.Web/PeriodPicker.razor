@@ -1,0 +1,9 @@
+<label>Backtest period · full UTC days
+    <select value="@Days" @onchange="e=>DaysChanged.InvokeAsync(int.Parse((string)e.Value!))">
+        @foreach(var n in Jobs.Periods){<option value="@n">@n days</option>}
+    </select>
+</label>
+@code {
+    [Parameter] public int Days {get;set;}
+    [Parameter] public EventCallback<int> DaysChanged {get;set;}
+}

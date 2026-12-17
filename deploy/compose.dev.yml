@@ -1,0 +1,11 @@
+services:
+  backtest:
+    environment:
+      HUB_RELEASE: ${HUB_RELEASE:-v1.0.0}
+  web:
+    environment:
+      HUB_MODE: development
+      HUB_RELEASE: ${HUB_RELEASE:-v1.0.0}
+    build: ..
+  bot1:
+    build: ../trading

@@ -1,0 +1,56 @@
+name: TradingHub
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build && dotnet test --no-build
+      - run: |
+          docker build -t local-web .
+          docker build -t local-runner trading
+          docker run --rm --entrypoint python local-runner /app/test_indicators.py
+          docker run --rm --entrypoint python -e PYTHONPYCACHEPREFIX=/tmp/compiled local-runner -m compileall -q /app
+      - if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for target in web runner
+          do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$target:$GITHUB_REF_NAME"
+            docker tag local-$target "$image"
+            docker push "$image"
+          done
+  release:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the verified GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          repo="${GITHUB_REPOSITORY,,}"
+          cat > notes.md <<EOF
+          TradingHub $GITHUB_REF_NAME supports desktop research and signed Pulse v7 profiles for a private paper trading server.
+
+          - Web image \`ghcr.io/$repo-web:$GITHUB_REF_NAME\`
+          - Runner image \`ghcr.io/$repo-runner:$GITHUB_REF_NAME\`
+
+          [Installation and recovery guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/DEPLOYMENT.md)
+
+          Import signed profiles separately and verify the desktop public key before starting paper runs.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "TradingHub $GITHUB_REF_NAME" --notes-file notes.md

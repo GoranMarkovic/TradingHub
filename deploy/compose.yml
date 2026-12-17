@@ -1,0 +1,64 @@
+name: tradinghub
+x-engine: &engine
+  image: ${BOT_IMAGE:-tradinghub-runner:dev}
+  restart: unless-stopped
+  depends_on:
+    init: { condition: service_completed_successfully }
+  stop_grace_period: 45s
+services:
+  init:
+    image: alpine:3.22
+    command: ["chown","1000:1000","/control","/one","/two","/three","/validation"]
+    volumes: [control:/control, one:/one, two:/two, three:/three, validation:/validation]
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U hub"]
+      interval: 5s
+      retries: 12
+  web:
+    image: ${WEB_IMAGE:-tradinghub-web:dev}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      init: { condition: service_completed_successfully }
+    environment:
+      DB: Host=postgres;Database=hub;Username=hub;Password=${DB_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+    volumes: [control:/control, keys:/root/.aspnet/DataProtection-Keys]
+    ports: ["127.0.0.1:5180:8080"]
+  backtest:
+    <<: *engine
+    entrypoint: ["python","/app/backtest.py"]
+    volumes: [control:/control, history:/freqtrade/user_data]
+    cpus: 1
+  bot1:
+    <<: *engine
+    environment: { SLOT: "1" }
+    volumes: [control:/control, one:/freqtrade/user_data]
+  bot2:
+    <<: *engine
+    environment: { SLOT: "2" }
+    volumes: [control:/control, two:/freqtrade/user_data]
+  bot3:
+    <<: *engine
+    environment: { SLOT: "3" }
+    volumes: [control:/control, three:/freqtrade/user_data]
+  validation:
+    <<: *engine
+    environment: { SLOT: "4" }
+    volumes: [control:/control, validation:/freqtrade/user_data]
+volumes:
+  control:
+  database:
+  keys:
+  one:
+  two:
+  three:
+  validation:
+  history:

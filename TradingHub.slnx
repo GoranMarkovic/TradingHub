@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TradingHub.Application/TradingHub.Application.csproj" />
+    <Project Path="src/TradingHub.Core/TradingHub.Core.csproj" />
+    <Project Path="src/TradingHub.Infrastructure/TradingHub.Infrastructure.csproj" />
+    <Project Path="src/TradingHub.Web/TradingHub.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TradingHub.UnitTests/TradingHub.UnitTests.csproj" />
+  </Folder>
+</Solution>

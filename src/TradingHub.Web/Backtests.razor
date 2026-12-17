@@ -1,0 +1,24 @@
+@inject IConfiguration Settings
+<h2>Historical simulations</h2>
+<PeriodPicker @bind-Days="days"/>
+<p>Simulated fills may differ from paper trades. Daily loss protection only runs in paper mode.</p>
+@foreach(var b in Bots)
+{
+    <article><b>@b.Name</b><button @onclick="()=>Jobs.Queue(Root,b,days)">Run backtest</button></article>
+}
+@foreach(var path in Directory.GetFiles(Root,"*.job").OrderByDescending(File.GetCreationTimeUtc))
+{
+    using var job=JsonDocument.Parse(File.ReadAllText(path));
+    var bot=job.RootElement.Deserialize<Bot>()!;
+    var period=job.RootElement.TryGetProperty("BacktestDays",out var property)?property.GetInt32():30;
+    var result=Path.ChangeExtension(path,"result");
+    <article><div><b>@bot.Name · @bot.Strategy · @Strategies.Frames(bot) · @period days</b><small>@Strategies.Summary(bot)</small><small>@bot.Pairs · @bot.Balance USDT · Stake @bot.Stake · Stop @bot.StopLoss% · Target @bot.Target%</small></div><button @onclick="()=>Tune.InvokeAsync(bot)">Tune a copy</button>@(File.Exists(result)?File.ReadAllText(result):"Queued or running")</article>
+}
+@code {
+    int days=30;
+    [Parameter] public List<Bot> Bots {get;set;}=[];
+    string Root=>Settings["CONTROL"]??"/control";
+    [Parameter] public EventCallback<Bot> Tune {get;set;}
+}
+
+

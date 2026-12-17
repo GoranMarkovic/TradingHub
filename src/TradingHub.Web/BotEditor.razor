@@ -1,0 +1,319 @@
+@inject IConfiguration Settings
+<section class="editor">
+<div class="row"><h2>Strategy lab</h2><button @onclick="Cancel">Cancel</button></div>
+<EditForm Model="Draft" OnValidSubmit="Submit">
+<ValidationSummary/>
+<div class="workspace">
+<div class="picker">
+<label>Name<InputText required maxlength="60" @bind-Value="Draft.Name"/></label>
+<label>Strategy<select value="@Draft.Strategy" @onchange="Select">
+@foreach(var item in Strategies.All.Append(Advanced.Mode))
+{
+    <option value="@item.Name">@item.Title</option>
+}
+</select></label>
+<small>ENTRY</small><p>@Template.Entry</p>
+<small>EXIT</small><p>@Template.Exit</p>
+@if(Strategies.IsRecovery(Draft))
+{
+    <small>POSITION SIZING</small>
+    <p>Stake is a ceiling. The risk budget uses the smaller of starting and current equity. Slippage can increase losses. Choose one position to avoid simultaneous entries during market-wide drops.</p>
+    @if(Draft.Strategy=="Pulse")
+    {
+        <small>CONFIRMATIONS</small>
+        <p>Only the next 15m candle can confirm a volume rebound. Oversold entries remain independent. Open keeps the RSI crossover but removes the prior dip requirement.</p>
+        <small>Use a Pulse study draft for the tested three pairs, 8% stop, 8% rebound target and cooldowns.</small>
+    }
+    @if(Draft.Strategy=="Rally")
+    {
+        <small>RISING BTC</small>
+        <p>Require a weekly return at least as high as BTC. Fast buys a seven-day breakout. Standard and Slow require BTC above its 24h average, the 24h average above the 72h average and a move back to RSI 50 on BTC or the traded pair, respectively.</p>
+        <small>Use a Rally study draft to load the tested three pairs, 8% stop, 8% rebound target and cooldowns.</small>
+    }
+    @if(Draft.Strategy=="Rebound")
+    {
+        <small>HIGH-VOLUME ENTRIES</small>
+        <p>Set Share volume risk to 1 to divide risk by the position limit. Oversold entries keep the full budget. Use the Rebound study drafts for the tested wallet, cooldown and exits.</p>
+    }
+}
+@if(Draft.Strategy=="Rotation")
+{
+    <small>PAIR SELECTION</small>
+    <p>Rank your pairs every 15 minutes using 24h return, moving average trend and USDT turnover. Set Top ranked pairs to 0 to skip ranking.</p>
+    <small>FEE-AWARE ENTRY</small>
+    <p>Require a two-ATR move, capped at take profit, to cover the selected multiple of round-trip fees. Zero disables this filter. Volatility does not predict direction.</p>
+    <small>PROFIT TAKING</small>
+    <p>Trend targets use 1.5× the range multiplier. Set the target multiplier to 0 for fixed take profit or the position to sell to 0 to skip partial sales.</p>
+    <button type="button" @onclick="RotationRisk">Apply MTF + adaptive risk</button>
+}
+@if(Draft.Strategy is "Volume" or "Breakout" or "Regime")
+{
+    <small>Volume is relative to the previous 20 candles.</small>
+}
+</div>
+<div>
+<h3>Signal settings</h3>
+@if(Draft.Strategy=="Advanced")
+{
+    <div class="profiles">
+        <button type="button" @onclick="()=>Preset(false)">Range recovery</button>
+        <button type="button" @onclick="()=>Preset(true)">Trend breakout</button>
+    </div>
+    @foreach(var group in new[]{("Buy · any",Advanced.Triggers),("Confirm · all",Advanced.Filters),("Sell · any",Advanced.Exits)})
+    {
+        <h3>@group.Item1</h3>
+        @foreach(var rule in group.Item2)
+        {
+            <label><input type="checkbox" style="display:inline;width:auto;margin:0 8px 0 0" checked="@Draft.Parameters.ContainsKey(rule.Key)" @onchange="e=>Toggle(rule.Key,(bool)e.Value!)"/>@rule.Value</label>
+        }
+    }
+    <small>RSI and ADX use 14 candles. Bands and prior volume use 20. MACD uses 12, 26, 9. Only selected rules use the settings below.</small>
+}
+else
+{
+<div class="profiles">
+@foreach(var i in Enumerable.Range(0,3))
+{
+    var active=Template.Fields.All(f=>f.Read(Draft)==f.Preset(i));
+    <button type="button" aria-pressed="@(active?"true":"false")" class="@(active?"active":"")" @onclick="()=>Apply(i)">@Strategies.Profiles[i]</button>
+}
+@if(!Enumerable.Range(0,3).Any(i=>Template.Fields.All(f=>f.Read(Draft)==f.Preset(i)))){<span>Custom</span>}
+</div>
+}
+@foreach(var f in Template.Fields)
+{
+    @if(Draft.Strategy=="Rotation" && f.Key=="Setup")
+    {
+        <h3>Signal weights</h3>
+        <small>Price setup is required for entry. Each matching condition adds its weight to the buy or sell score.</small>
+    }
+    @if(f.Key=="TopPairs"){<h3>Pair selection and exits</h3>}
+    <div class="knob" @key="f">
+        <label for="@f.Key">@f.Label</label>
+        <input type="range" aria-label="@f.Label slider" min="@Invariant(f.Min,f.Scale)" max="@Invariant(f.Max,f.Scale)" step="@Invariant(1,f.Scale)" @bind:get="f.Read(Draft)" @bind:set="(decimal v)=>f.Write(Draft,v)" @bind:event="oninput"/>
+        <input id="@f.Key" type="number" required min="@Invariant(f.Min,f.Scale)" max="@Invariant(f.Max,f.Scale)" step="@Invariant(1,f.Scale)" @bind:get="f.Read(Draft)" @bind:set="(decimal v)=>f.Write(Draft,v)"/>
+    </div>
+}
+@if(Strategies.Error(Draft) is string warning){<p role="alert">@warning</p>}
+</div>
+</div>
+<h3>Timeframe confirmation</h3>
+<label class="mtf-toggle"><InputCheckbox @bind-Value="Draft.MultiTimeframe" @bind-Value:after="FrameChanged"/> Multi-timeframe analysis</label>
+@if(Draft.MultiTimeframe)
+{
+    <div class="mtf-steps">
+        <div><b>4h · Trend</b><small>EMA 20 must be above EMA 50.</small></div>
+        <div><b>1h · Confirmation</b><small>Close above EMA 20 with RSI (14) at or above your minimum.</small></div>
+        <div><b>15m · Entry</b><small>@Template.Title triggers entries. Exit rules stay active even without confirmation.</small></div>
+    </div>
+    <div class="grid">
+        <label>1h RSI minimum<InputNumber min="1" max="99" @bind-Value="Draft.HourlyRsiFloor"/></label>
+        @if(Draft.Strategy=="Regime")
+        {
+            <small>Market Regime controls stake size with its existing ATR and volatile stake settings.</small>
+        }
+        else
+        {
+            <label>15m ATR threshold %<InputNumber min="0.1" max="10" step="0.1" @bind-Value="Draft.VolatilityThreshold"/></label>
+            <label>Stake at high ATR %<InputNumber min="10" max="100" @bind-Value="Draft.ReducedStakePercent"/></label>
+        }
+    </div>
+    <small>Only completed candles count. Missing confirmation blocks new entries.</small>
+    <div class="row">
+        <h3>Market filter &amp; risk controls</h3>
+        <button type="button" @onclick="UseCombination">Apply tested settings</button>
+        <button type="button" @onclick="UseAdaptive">Apply adaptive settings</button>
+    </div>
+    <small>Both presets use hourly RSI 45 and BTC confirmation. Adaptive starts at 4× ATR after 1% profit and requires a fresh signal.</small>
+    <label class="mtf-toggle"><InputCheckbox @bind-Value="Draft.BtcFilter"/> BTC market filter</label>
+    <small>Require BTC/USDT 4h EMA 20 above EMA 50 and 1h close above EMA 20. BTC does not need to be a traded pair.</small>
+    <div class="grid">
+        <div>
+            <label class="mtf-toggle"><input type="checkbox" checked="@(Draft.AtrStopMultiple>0)" @onchange="e=>SetAtr((bool)e.Value!)"/> Dynamic ATR stop</label>
+            @if(Draft.AtrStopMultiple>0)
+            {
+                <label>ATR multiplier<InputNumber min="0.5" max="10" step="0.1" @bind-Value="Draft.AtrStopMultiple"/></label>
+                <label class="mtf-toggle"><InputCheckbox @bind-Value="Draft.AdaptiveAtr"/> Add 1× ATR in high volatility</label>
+                <label>Start trailing at net profit %<InputNumber min="0" step="0.1" @bind-Value="Draft.TrailStartPercent"/></label>
+                <small>Ratchets up from the last 15m close minus ATR (14) × multiplier. The initial stop loss remains the floor.</small>
+            }
+        </div>
+    </div>
+}
+@if(Draft.MultiTimeframe || Strategies.IsRecovery(Draft))
+{
+    <div class="grid">
+        <div>
+        <label>Cooldown candles<InputNumber min="0" max="96" @bind-Value="Draft.CooldownCandles"/>
+            <small>Wait at least @(Draft.CooldownCandles*15) minutes after exiting that pair. Freqtrade rounds to the next candle. Set 0 to disable.</small>
+        </label>
+        <label>Minimum candles after a loss<InputNumber min="0" max="96" @bind-Value="Draft.LossCooldownCandles"/></label>
+        <small>Use 0 to keep the regular cooldown. Otherwise enter a longer total wait.</small>
+        <label class="mtf-toggle"><InputCheckbox @bind-Value="Draft.SignalReset"/> Require a fresh buy signal</label>
+        <small>Only enter when the combined signal changes from false to true.</small>
+        </div>
+    </div>
+}
+<h3>Market &amp; wallet</h3>
+<div class="grid">
+<label>Pairs, comma separated<InputText required @bind-Value="Draft.Pairs"/></label>
+<label>Timeframe<select disabled="@(Draft.MultiTimeframe || UsesQuarterHour)" @bind="Draft.Frame"><option>5m</option><option>15m</option><option>1h</option></select></label>
+<label>Wallet · USDT<InputNumber @bind-Value="Draft.Balance"/></label>
+<label>Stake · USDT<InputNumber @bind-Value="Draft.Stake"/></label>
+<label>Position limit<InputNumber @bind-Value="Draft.Positions"/></label>
+<label>Fee % per side<InputNumber @bind-Value="Draft.Fee"/></label>
+<label>Stop loss %<InputNumber @bind-Value="Draft.StopLoss"/></label>
+<label>Take profit %<InputNumber @bind-Value="Draft.Target"/></label>
+<label>Daily realized loss limit % UTC<InputNumber @bind-Value="Draft.DailyLimit"/></label>
+<label>Trailing stop <InputCheckbox disabled="@(Draft.AtrStopMultiple>0)" @bind-Value="Draft.Trailing"/></label>
+</div>
+<PeriodPicker @bind-Days="days"/>
+<small> Test draft uses your current rules and parameters.</small>
+<div class="actions">
+<button type="submit" class="primary" @onclick="()=>action=0">Save bot</button>
+<button type="submit" @onclick="()=>action=1">Test draft</button>
+@if(Draft.MultiTimeframe && Draft.AtrStopMultiple>0)
+{
+    <button type="submit" @onclick="()=>action=3">Walk-forward test</button>
+    <small>Choose 3×, 4× or 5× on the preceding 90 days, then test on the selected period. Fewer than 10 trades uses 4×. The draft stays unchanged.</small>
+}
+@if(Draft.Strategy!="Advanced"){<button type="submit" @onclick="()=>action=2">Compare profiles</button>}
+</div>
+<p role="status">@notice</p>
+</EditForm>
+</section>
+@code {
+    [Parameter,EditorRequired] public Bot Draft {get;set;}=default!;
+    [Parameter] public EventCallback Save {get;set;}
+    [Parameter] public EventCallback Cancel {get;set;}
+    Template Template=>Strategies.Get(Draft);
+    bool UsesQuarterHour=>Draft.Strategy=="Rotation" || Strategies.IsRecovery(Draft);
+    string notice="";
+    int action;
+    int days=30;
+    string? originalFrame;
+    void FrameChanged()
+    {
+        if(Draft.MultiTimeframe)
+        {
+            originalFrame=Draft.Frame;
+            Draft.Frame="15m";
+        }
+        else
+        {
+            Draft.Frame=UsesQuarterHour?"15m":originalFrame??"15m";
+            Draft.BtcFilter=false;
+            if(!Strategies.IsRecovery(Draft))
+            {
+                Draft.CooldownCandles=0;
+                Draft.LossCooldownCandles=0;
+                Draft.SignalReset=false;
+            }
+            SetAtr(false);
+        }
+        notice="";
+    }
+    void SetAtr(bool enabled)
+    {
+        Draft.AtrStopMultiple=enabled?2:0;
+        Draft.AdaptiveAtr=false;
+        Draft.TrailStartPercent=0;
+        if(enabled) Draft.Trailing=false;
+    }
+    void UseCombination()
+    {
+        Draft.HourlyRsiFloor=45;
+        Draft.BtcFilter=true;
+        Draft.CooldownCandles=4;
+        Draft.LossCooldownCandles=0;
+        Draft.SignalReset=false;
+        SetAtr(true);
+        notice="";
+    }
+    void RotationRisk()
+    {
+        Draft.MultiTimeframe=true;
+        FrameChanged();
+        UseAdaptive();
+    }
+    void UseAdaptive()
+    {
+        UseCombination();
+        Draft.AdaptiveAtr=true;
+        Draft.AtrStopMultiple=4;
+        Draft.TrailStartPercent=1;
+        Draft.CooldownCandles=1;
+        Draft.LossCooldownCandles=8;
+        Draft.SignalReset=true;
+    }
+    static string Invariant(int n,int scale)=>((decimal)n/scale).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    void Select(ChangeEventArgs e)
+    {
+        if(Draft.Name==Draft.Strategy+" Bot") Draft.Name=e.Value+" Bot";
+        if(!Draft.MultiTimeframe && Strategies.IsRecovery(Draft))
+        {
+            Draft.CooldownCandles=Draft.LossCooldownCandles=0;
+            Draft.SignalReset=false;
+        }
+        Draft.Strategy=(string)e.Value!;
+        if(UsesQuarterHour)Draft.Frame="15m";
+        if(Strategies.IsRecovery(Draft) && !Draft.MultiTimeframe)
+        {
+            Draft.CooldownCandles=48;
+            Draft.LossCooldownCandles=96;
+            Draft.SignalReset=true;
+        }
+        if(Draft.Strategy=="Advanced")Preset(false);
+        else Apply(1);
+    }
+    void Toggle(string key,bool enabled)
+    {
+        if(enabled) Draft.Parameters[key]=1;
+        else Draft.Parameters.Remove(key);
+        notice="";
+    }
+    void Preset(bool breakout)
+    {
+        Advanced.Preset(Draft,breakout);
+        notice="";
+    }
+    void Apply(int i)
+    {
+        Strategies.Apply(Draft,Template,i);
+        notice="";
+    }
+    async Task Submit()
+    {
+        var choice=action;
+        action=0;
+        Draft.Pairs=Draft.Pairs.Trim().ToUpperInvariant().Replace(" ","");
+        if(!Trading.Valid(Draft))
+        {
+            notice=Strategies.Error(Draft)??"Check the trading pairs, risk limits and wallet. Include fees in the maximum total stake.";
+            return;
+        }
+        if(choice==0){await Save.InvokeAsync();return;}
+        var root=Settings["CONTROL"]??"/control";
+        if(choice==3)
+        {
+            Jobs.Queue(root,Draft,days,true);
+            notice="Walk-forward queued. See Backtesting for the selected ATR and test results.";
+            return;
+        }
+        if(choice==1 || Draft.Strategy=="Advanced") Jobs.Queue(root,Draft,days);
+        else
+        {
+            foreach(var i in Enumerable.Range(0,3))
+            {
+                var b=Draft.Copy();
+                b.Name=Draft.Name[..Math.Min(48,Draft.Name.Length)]+" · "+Strategies.Profiles[i];
+                Strategies.Apply(b,Template,i);
+                Jobs.Queue(root,b,days);
+            }
+        }
+        notice=choice==1?"Draft queued. See Backtesting for results.":"Three profiles queued. See Backtesting for results.";
+    }
+}
+
+
+

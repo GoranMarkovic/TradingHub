@@ -1,0 +1,266 @@
+@page "/"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@rendermode @(new InteractiveServerRenderMode(prerender:false))
+@implements IDisposable
+@inject IDbContextFactory<HubDb> Factory
+@inject IConfiguration Settings
+@inject Promotion Policy
+<small>@(Policy.Production?"Production":"Development") · @Policy.Release</small>
+<header><strong>◢ TradingHub</strong><span>● PAPER TRADING</span><form action="/logout" method="post"><AntiforgeryToken/><button name="action" value="logout">Sign out</button></form></header>
+<main>
+<nav>
+@foreach(var name in Policy.Production?new[]{"Overview","Bots","Trade history","Activity"}:new[]{"Overview","Bots","Trade history","Backtesting","Strategy Optimizer","Activity"})
+{
+    <button class="@(page==name?"active":"")" @onclick="()=>page=name">@name</button>
+}
+</nav>
+<div class="row"><h1>@(page)</h1><button @onclick="PauseAll">Pause all</button>
+@if(!Policy.Production){<button class="primary" @onclick="()=>edit=new Bot()">+ Create bot</button>}
+</div>
+@if(Policy.Production && page=="Bots")
+{
+    <section><strong>Import approved paper strategy</strong>
+    <small>Signed Pulse v7 packages for @Policy.Release only. Start separately after review.</small>
+    <InputFile OnChange="Import" accept=".json" /></section>
+}
+@if(message!=""){<p role="alert">@message</p>}
+@if(!Policy.Production && edit is not null)
+{
+    <BotEditor @key="edit" Draft="edit" Save="Save" Cancel="()=>edit=null" />
+}
+@if(page=="Overview")
+{
+    <div class="row"><h2>Portfolio equity</h2>
+    @foreach(var n in new[]{1,7,30,90,0})
+    {
+        <button class="@(days==n?"active":"")" @onclick="()=>Period(n)">@(n==0?"All":n==1?"24h":n+"d")</button>
+    }</div>
+    <div class="stats">
+    <div>Tracked wallet value<b>@total.ToString("N2") USDT</b></div>
+    <div>Period change<b>@delta.ToString("+0.00;-0.00;0.00")</b></div>
+    <div>Running<b>@live.Count(r=>r.Status=="Running") / 3</b></div>
+    <div>Open positions<b>@live.Sum(r=>Trades(r).Count(t=>t.Open))</b></div>
+    </div>
+    @if(series.Count>1)
+    {
+        <svg viewBox="0 0 1000 180" preserveAspectRatio="none"><polyline points="@Line()" fill="none" stroke="#4ce4b1" stroke-width="2"/></svg>
+        <small>Net change · @Local(series.First().At) — @Local(series.Last().At) · Last known values</small>
+    }
+    else {<aside>Equity history will appear after two samples.</aside>}
+}
+@if(page is "Overview" or "Bots")
+{
+    <div class="row"><h2>My bots</h2><button @onclick="Experiment">Start 7-day comparison</button></div>
+    @foreach(var bot in bots)
+    {
+        var run=live.FirstOrDefault(x=>x.BotId==bot.Id);
+        <article><div><b>@bot.Name</b><small>@bot.Strategy · @Strategies.Frames(bot) · @bot.Pairs</small></div>
+        @if(run is null)
+        {
+            <span>@bot.Balance USDT</span><button @onclick="()=>Start([bot],false)">Start</button>
+            <button @onclick="()=>Archive(bot)">Archive</button>
+        }
+        else
+        {
+            <div>@run.Status @(run.Status!=run.Desired?"→ "+run.Desired:"")<small>Last sync @(run.Seen is null?"—":Local(run.Seen.Value))</small></div>
+            <b>@Trades(run).Sum(t=>t.Profit).ToString("+0.00;-0.00;0.00") USDT</b>
+            @foreach(var action in new[]{"Running","Paused","Stopped"}.Where(x=>x!=run.Desired))
+            {
+                <button @onclick="()=>Command(bot.Id,action)">@(action=="Running"?"Resume":action=="Paused"?"Pause":"Stop")</button>
+            }
+            @if(run.Status=="Stopped"){<button @onclick="()=>Finish(run)">End run</button>}
+        }
+        @if(!Policy.Production){<button @onclick="()=>Tune(bot)">Tune a copy</button>}
+        else if(Policy.Proof(bot) is { } signed)
+        {
+            var approval=JsonSerializer.Deserialize<Approval>(signed.Payload)!;
+            <details><summary>Approved · @approval.Profile</summary>
+            @foreach(var row in approval.Results.OrderBy(x=>x.Days))
+            {<small>@row.Days days · @row.Return_pct.ToString("F2")% · DD @row.Drawdown_pct.ToString("F2")% · @row.Trades trades</small>}
+            </details>
+        }
+        else {<small>Approval required for this release</small>}
+        </article>
+    }
+    <small>Pause blocks entries and manages exits. Stop suspends all processing. End run archives the last snapshot including any open positions.</small>
+}
+@if(page=="Trade history")
+{
+    @foreach(var r in runs)
+    {
+        var b=Config(r);
+        var closed=Trades(r).Where(t=>!t.Open).ToArray();
+        var losses=-closed.Where(t=>t.Profit<0).Sum(t=>t.Profit);
+        <h2>@b.Name · @Local(r.Started)</h2>
+        <p>Realized @closed.Sum(t=>t.Profit).ToString("N2") · Open @Trades(r).Where(t=>t.Open).Sum(t=>t.Profit).ToString("N2") · Fees @Trades(r).Sum(t=>t.Fees).ToString("N2")
+        · Wins @closed.Count(t=>t.Profit>0)/@closed.Length · Profit factor @(losses>0?(closed.Where(t=>t.Profit>0).Sum(t=>t.Profit)/losses).ToString("N2"):"—")
+        · Drawdown @Trading.Drawdown(points.Where(p=>p.RunId==r.Id).Select(p=>p.Equity).Prepend(b.Balance)).ToString("N2")%</p>
+        @foreach(var t in Trades(r))
+        {
+            <article><b>@t.Pair</b><span>@(t.Open?"Open":"Closed") · @t.Reason</span><span>@t.Profit USDT</span></article>
+        }
+    }
+}
+@if(page=="Activity"){foreach(var item in logs){<article>@Local(item.At) · @item.Message</article>}}
+@if(!Policy.Production && page=="Backtesting"){<Backtests Bots="bots" Tune="Tune"/>}
+@if(!Policy.Production && page=="Strategy Optimizer"){<Optimizer Tune="Tune" RefreshToken="bots"/>}
+</main>
+@code {
+    Bot? edit;
+    string page="Overview", message="";
+    List<Bot> bots=[];
+    List<Run> runs=[],live=[];
+    List<Point> points=[],series=[];
+    List<Audit> logs=[];
+    int days=7;
+    decimal total,delta;
+    readonly CancellationTokenSource cancel=new();
+    static string Local(DateTime dt)=>TimeZoneInfo.ConvertTimeFromUtc(dt,TimeZoneInfo.FindSystemTimeZoneById("Europe/Sarajevo")).ToString("dd MMM HH:mm");
+    static Bot Config(Run r)=>JsonSerializer.Deserialize<Bot>(r.Config)!;
+    static Trade[] Trades(Run r)=>r.Data=="{}"?[]:JsonSerializer.Deserialize<Trade[]>(r.Data)!;
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        _=Refresh();
+    }
+    async Task Refresh()
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));
+        try{while(await timer.WaitForNextTickAsync(cancel.Token))
+            await InvokeAsync(async()=>{await Load();StateHasChanged();});}
+        catch(OperationCanceledException){}
+    }
+    public void Dispose()=>cancel.Cancel();
+    async Task Load()
+    {
+        await using var db=await Factory.CreateDbContextAsync();
+        bots=await db.Bots.Where(b=>!b.Archived).OrderBy(b=>b.Id).ToListAsync();
+        runs=await db.Runs.OrderByDescending(r=>r.Started).ToListAsync();
+        live=runs.Where(r=>r.Slot!=null).ToList();
+        logs=await db.Logs.OrderByDescending(l=>l.Id).Take(100).ToListAsync();
+        points=await db.Points.OrderBy(p=>p.At).ToListAsync();
+        Period(days);
+    }
+    void Period(int n)
+    {
+        days=n;
+        var since=n==0?DateTime.MinValue:DateTime.UtcNow.AddDays(-n);
+        var values=live.ToDictionary(r=>r.Id,r=>Config(r).Balance);
+        total=live.Sum(r=>Config(r).Balance+Trades(r).Sum(t=>t.Profit));
+        series=[];
+        foreach(var p in points.Where(p=>values.ContainsKey(p.RunId)))
+        {
+            values[p.RunId]=p.Equity;
+            if(p.At>=since)series.Add(new Point{At=p.At,Equity=values.Values.Sum()});
+        }
+        delta=total-(series.FirstOrDefault()?.Equity??values.Values.Sum());
+    }
+    string Line()
+    {
+        var min=series.Min(p=>p.Equity);
+        var range=Math.Max(.01m,series.Max(p=>p.Equity)-min);
+        return string.Join(" ",series.Select((p,i)=>$"{1000*i/(series.Count-1)},{170-(int)(160*(p.Equity-min)/range)}"));
+    }
+    async Task Commit(HubDb db,string msg)
+    {
+        db.Logs.Add(new Audit{Message=msg});
+        try{await db.SaveChangesAsync();message="";}
+        catch(DbUpdateException){message="State changed. Refresh and try again.";}
+        await Load();
+    }
+    void Tune(Bot source)
+    {
+        edit=source.Copy();
+        edit.Name=source.Name[..Math.Min(51,source.Name.Length)]+" · copy";
+    }
+    async Task Import(InputFileChangeEventArgs e)
+    {
+        if(!Policy.Production)return;
+        Bot bot;
+        try
+        {
+            await using var stream=e.File.OpenReadStream(16384);
+            bot=Policy.Import((await JsonSerializer.DeserializeAsync<Package>(stream))!);
+        }
+        catch(Exception ex) when(ex is not OperationCanceledException)
+        {
+            message="Import rejected. Check the signature, release, profile and test results.";
+            return;
+        }
+        await using var db=await Factory.CreateDbContextAsync();
+        if(await db.Bots.AnyAsync(x=>!x.Archived && x.Name==bot.Name))
+        {message="Already imported.";return;}
+        db.Bots.Add(bot);
+        await Commit(db,"Imported approved "+bot.Name);
+    }
+    async Task Save()
+    {
+        if(Policy.Production)return;
+        edit!.Pairs=edit.Pairs.Trim().ToUpperInvariant().Replace(" ","");
+        if(!Trading.Valid(edit)){message="Check wallet, stake including fees, pair format and limits.";return;}
+        await using var db=await Factory.CreateDbContextAsync();
+        db.Bots.Add(edit);
+        await Commit(db,"Created "+edit.Name);
+        edit=null;
+    }
+    async Task Experiment()
+    {
+        if(bots.Count!=3 || bots.Select(b=>new{b.Balance,b.Pairs,b.Frame,b.Fee}).Distinct().Count()!=1)
+        {message="Keep three unarchived bots with matching wallets, pairs, intervals and fees.";return;}
+        await Start(bots,true);
+    }
+    async Task Start(List<Bot> selected,bool compare)
+    {
+        if(Policy.Production && selected.Any(b=>Policy.Proof(b)==null))
+        {message="Start blocked. Import an approved configuration for this release.";return;}
+        await using var db=await Factory.CreateDbContextAsync();
+        var used=await db.Runs.Where(x=>x.Slot!=null).ToListAsync();
+        var free=Enumerable.Range(1,3).Where(i=>!used.Any(r=>r.Slot==i)).ToList();
+        if(free.Count<selected.Count || selected.Any(b=>used.Any(r=>r.BotId==b.Id)))
+        {message="End existing runs to free enough slots.";return;}
+        var id=Guid.NewGuid();
+        var now=DateTime.UtcNow;
+        foreach(var b in selected)
+        {
+            var r=new Run{BotId=b.Id,Slot=free[0],Config=JsonSerializer.Serialize(b),Started=now,Experiment=id,End=compare?now.AddDays(7):null};
+            db.Runs.Add(r);
+            db.Points.Add(new Point{RunId=r.Id,At=now,Equity=b.Balance});
+            free.RemoveAt(0);
+        }
+        await Commit(db,"Started "+string.Join(", ",selected.Select(b=>b.Name)));
+    }
+    Task PauseAll()
+    {
+        File.WriteAllText(Path.Combine(Settings["CONTROL"]??"/control","validation.pause"),"Paused");
+        return Command(0,"Paused");
+    }
+    async Task Command(int id,string state)
+    {
+        await using var db=await Factory.CreateDbContextAsync();
+        foreach(var r in await db.Runs.Where(x=>x.Slot!=null && (id==0||x.BotId==id)).ToListAsync())
+        {
+            if(Policy.Production && state=="Running" && Policy.Proof(Config(r))==null)
+            {message="Resume blocked. Approval required.";return;}
+            if(id!=0||r.Desired=="Running") r.Desired=state;
+        }
+        await Commit(db,$"Requested {state} · bot {id} (0 = all)");
+    }
+    async Task Finish(Run run)
+    {
+        await using var db=await Factory.CreateDbContextAsync();
+        var r=await db.Runs.FindAsync(run.Id);
+        if(r?.Status!="Stopped"||r.Desired!="Stopped")return;
+        r.Slot=null;
+        await Commit(db,"Ended "+r.Id);
+    }
+    async Task Archive(Bot b)
+    {
+        await using var db=await Factory.CreateDbContextAsync();
+        if(await db.Runs.AnyAsync(r=>r.BotId==b.Id && r.Slot!=null))return;
+        (await db.Bots.FindAsync(b.Id))!.Archived=true;
+        await Commit(db,"Archived "+b.Name);
+    }
+}
+
+
+

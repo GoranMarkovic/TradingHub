@@ -1,0 +1,31 @@
+name: tradinghub-home
+x-log: &log
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+x-policy: &policy
+  HUB_MODE: production
+  HUB_RELEASE: ${HUB_RELEASE:?set HUB_RELEASE}
+  APPROVAL_PUBLIC_KEY: ${APPROVAL_PUBLIC_KEY:?set verification key}
+x-runner: &runner
+  image: ${BOT_IMAGE:?set BOT_IMAGE}
+  environment: *policy
+  mem_limit: 640m
+  cpus: 0.6
+  logging: *log
+services:
+  postgres:
+    mem_limit: 384m
+    cpus: 0.5
+    command: ["postgres","-c","shared_buffers=64MB","-c","max_connections=35"]
+    logging: *log
+  web:
+    image: ${WEB_IMAGE:?set WEB_IMAGE}
+    environment: *policy
+    mem_limit: 512m
+    cpus: 0.6
+    logging: *log
+  bot1: *runner
+  bot2: *runner
+  bot3: *runner
+  validation: !reset null
+  backtest: !reset null

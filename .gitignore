@@ -1,0 +1,13 @@
+.vs/
+**/bin/
+**/obj/
+.env
+*.sqlite*
+*.log
+**/__pycache__/
+.local/
+*.user
+TestResults/
+*.pk8
+*.approved
+*.board

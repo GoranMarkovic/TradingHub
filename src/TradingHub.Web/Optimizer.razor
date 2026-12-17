@@ -1,0 +1,398 @@
+@inject IConfiguration Settings
+@inject Promotion Policy
+<section>
+    <div class="row">
+        <div><strong>Strategy comparison</strong>
+        <small>Spot · 15m · 1,000 USDT · 0.1% fee per side before stress tests</small></div>
+        <button disabled="@(pending || days==1358)" @onclick="()=>Queue(1)">Run optimizer v1</button>
+        <button disabled="@(pending || days==1358)" @onclick="()=>Queue(2)">Run optimizer v2</button>
+        <button disabled="@(pending || days==1358)" @onclick="()=>Queue(3)">Run optimizer v3</button>
+        <button disabled="@(pending || days==1358)" @onclick="()=>Queue(4)">Run Recovery study</button>
+        <button disabled="@pending" @onclick="()=>Queue(5)">Run Rebound v5</button>
+        <button disabled="@pending" @onclick="()=>Queue(6)">Run Rally v6</button>
+        <button class="primary" disabled="@pending" @onclick="()=>Queue(7)">@(pending?"Study queued or running":"Run Pulse v7")</button>
+    </div>
+    <p>Pulse v7 compares shorter holding periods and entry confirmations against Rally, Rebound and Recovery on BTC, ETH and SOL. Includes double fees and a 15m entry delay as separate checks. No automatic promotion.</p>
+    <details><summary>Earlier optimizers and validation rules</summary>
+    <p>V2 compares Rotation, Trend and Pullback over the prior 90 days, then skips one day before testing. Eligible pairs need 96 active candles and 5 million USDT in 24h turnover. V1 tests Rotation on BTC, ETH and SOL.</p>
+    <small>Require positive net return, at least 10 trades, profit factor ≥ 1.15 and drawdown ≤ 5%. If no candidate qualifies, stay in cash. When the validation slot is free, a qualifying selection from a run ending in the last two days can enter a separate 30-day paper trial. No automatic promotion.</small>
+    <p>V3 splits capital between families with at least two profitable 30-day windows of two or more trades each. Risk is capped at 0.5% per entry before slippage. At 1% net profit, protect half the gain. A 1% loss over seven days pauses that family for 48 hours.</p>
+    <p>Recovery v4 compares fixed rebound profiles, fewer pairs and a one-position limit. Both Standard and Core get separate tests with double fees and a 15m delay. No automatic selection or paper trial.</p>
+    </details>
+    <div class="profiles">
+        @foreach(var n in new[]{90,180,365,1358})
+        {
+            <button class="@(days==n?"active":"")" @onclick="()=>days=n">@n days</button>
+        }
+    </div>
+    @if(days==1358){<small>1,358 days is available for v5–v7. All periods end at the same UTC boundary.</small>}
+    else {<small>@(days==365?288:days==180?144:72) search trials for v2 or v3. Only one paper trial runs at a time.</small>}
+    <button @onclick="ToggleValidation">@(File.Exists(PausePath)?"Resume paper validation":"Pause paper validation")</button>
+    @if(message!=""){<p role="status">@message</p>}
+</section>
+@if(reports.Count>0)
+{
+    <label>Optimization run
+        <select @bind="selected" @bind:after="SelectPeriod">
+            @foreach(var item in reports)
+            {
+                <option value="@item.Key">v@(Math.Max(1,item.Value.Version)) · @item.Value.Results[0].End UTC · @item.Value.Results.Max(r=>r.Days) days · @item.Key[..Math.Min(8,item.Key.Length)]</option>
+            }
+        </select>
+    </label>
+    var report=reports[selected];
+    var end=report.Results[0].End;
+    @if(report.Version==7)
+    {
+        <h2>Pulse · confirmed pullbacks</h2>
+        @if(report.Release!=Policy.Release)
+        {
+            <p>Approval unavailable. Run a new 1,358-day study on @Policy.Release before promotion.</p>
+        }
+        else
+        {
+        <details><summary>Strategy promotion · @Policy.Release</summary>
+            <p>Review all four periods before approval. Each requires a positive return, at least ten trades and at most 10% drawdown. Export does not start a bot.</p>
+            <small>Production verification key</small>
+            <code style="overflow-wrap:anywhere">@Policy.PublicKey</code>
+            <div class="profiles">
+            @foreach(var profile in new[]{"V7","V7-Fast","V7-Slow","V7-Open"})
+            {
+                <button @onclick="()=>Approve(report,profile)">Approve @Label(profile)</button>
+            }
+            </div>
+            @if(export!=null && exportBoard==selected)
+            {<a href="@export" download="@(exportName+".json")">Download signed @exportName</a>}
+            <p role="status">@approvalMessage</p>
+        </details>
+        }
+        <div class="profiles">
+            @foreach(var i in Enumerable.Range(0,3))
+            {
+                <button @onclick="()=>Tune.InvokeAsync(Jobs.Pulse(i))">Draft @Strategies.Profiles[i]</button>
+            }
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Pulse(open:true))">Draft Open</button>
+        </div>
+        <small>Fast, Standard and Slow hold rally trades for up to 3, 5 and 7 days. Open removes the prior RSI dip. Direct tests Standard without waiting for the volume confirmation.</small>
+        @if(report.Results.Any(r=>r.Days==days && r.Blocks90 is { Length: > 0 }))
+        {
+            <h3>Short periods · @days days</h3>
+            <small>Profitable blocks / complete blocks. Net USDT by close date in the same account. Non-overlapping blocks count back from the end date. Balances and positions carry over.</small>
+            <div class="scroll"><table>
+                <thead><tr><th>Strategy</th><th>90 days</th><th>Worst 90 days</th><th>180 days</th><th>Worst 180 days</th></tr></thead>
+                <tbody>
+                @foreach(var r in report.Results.Where(r=>r.Days==days && r.Blocks90!=null && !r.Profile.EndsWith("-Cost") && !r.Profile.EndsWith("-Lag")))
+                {
+                    <tr><td>@Label(r.Profile)</td>
+                    @foreach(var values in new[]{r.Blocks90,r.Blocks180})
+                    {
+                        @if(values is { Length: > 0 })
+                        {
+                            <td>@values.Count(v=>v>0) / @values.Length</td><td>@values.Min().ToString("F2")</td>
+                        }
+                        else {<td>—</td><td>—</td>}
+                    }
+                    </tr>
+                }
+                </tbody>
+            </table></div>
+        }
+    }
+    @if(report.Version==6)
+    {
+        <h2>Rally · BTC upside</h2>
+        <div class="profiles">
+            @foreach(var i in Enumerable.Range(0,3))
+            {
+                <button @onclick="()=>Tune.InvokeAsync(Jobs.Rally(i))">Draft @Strategies.Profiles[i]</button>
+            }
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rally(strong:true))">Draft Strong</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rally(2,strong:true))">Draft Strong Pair</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rally(reduced:true))">Draft Reduced</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rally(standardBase:true))">Draft Standard base</button>
+        </div>
+        <small>Fast trades seven-day breakouts. Standard watches BTC RSI. Slow watches the traded pair’s RSI. Strong and Strong Pair raise their respective thresholds to 6%. Reduced cuts rally risk to 0.2%. Standard base uses full-sized volume entries.</small>
+        @if(report.Results.Any(r=>r.Days==days && r.RallyBands!=null))
+        {
+            <h3>Rally trades by weekly BTC gain</h3>
+            <small>Net USDT and number of trades. The columns group entries by the last closed candle. Exits can occur in a different regime.</small>
+            <div class="scroll"><table>
+                <thead><tr><th>Strategy</th><th>&gt;3% to 6%</th><th>&gt;6% to 10%</th><th>&gt;10%</th></tr></thead>
+                <tbody>
+                @foreach(var r in report.Results.Where(r=>r.Days==days && r.RallyBands!=null && r.Profile.StartsWith("V6") && !r.Profile.EndsWith("-Lag") && !r.Profile.EndsWith("-Cost")))
+                {
+                    <tr><td>@Label(r.Profile)</td>
+                    @foreach(var key in new[]{"Above3","Above6","Above10"})
+                    {
+                        <td>@BucketText(r.RallyBands!.GetValueOrDefault(key))</td>
+                    }
+                    </tr>
+                }
+                </tbody>
+            </table></div>
+        }
+        @if(report.Results.Any(r=>r.Days==days && r.RallyPairs!=null))
+        {
+            <details>
+                <summary>Rally entries by pair · net USDT and trade count</summary>
+                <small>Grouped by original signal. A delayed order can fill in a different regime.</small>
+                <div class="scroll"><table>
+                    <thead><tr><th>Strategy</th><th>BTC</th><th>ETH</th><th>SOL</th></tr></thead>
+                    <tbody>
+                    @foreach(var r in report.Results.Where(r=>r.Days==days && r.RallyPairs!=null && r.Profile.StartsWith("V6")))
+                    {
+                        <tr><td>@Label(r.Profile)</td>
+                        @foreach(var key in new[]{"BTC/USDT","ETH/USDT","SOL/USDT"})
+                        {
+                            <td>@BucketText(r.RallyPairs!.GetValueOrDefault(key))</td>
+                        }
+                        </tr>
+                    }
+                    </tbody>
+                </table></div>
+            </details>
+        }
+    }
+    @if(report.Version==5)
+    {
+        <h2>Rebound · BTC regimes</h2>
+        <div class="profiles">
+            @foreach(var i in Enumerable.Range(0,3))
+            {
+                <button @onclick="()=>Tune.InvokeAsync(Jobs.Rebound(i))">Draft @Strategies.Profiles[i]</button>
+            }
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rebound(single:true))">Draft One</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Rebound(shared:true))">Draft Shared</button>
+        </div>
+        <small>Fast, Standard and Slow hold for up to 12, 24 and 48 hours. One limits Standard to a single position. Shared divides the 0.5% risk budget across three slots for high-volume entries. All use an 8% stop and 8% target.</small>
+    }
+    @if(report.Version is 5 or 6 or 7)
+    {
+        @if(report.Results.Any(r=>r.Days==days && r.Regimes!=null))
+        {
+            <h3>Net USDT by BTC move at entry</h3>
+            <small>Net profit and trade count by trailing seven-day BTC return. Flat includes −3% through +3%. No entries means the model stayed out.</small>
+            <div class="scroll"><table>
+                <thead><tr><th>Strategy</th><th>Down</th><th>Flat</th><th>Up</th><th>Missing data</th></tr></thead>
+                <tbody>
+                @foreach(var r in report.Results.Where(r=>r.Days==days && r.Regimes!=null &&
+                    (r.Profile is "V5" or "V5-Shared" or "V5-NoGate" or "Recovery-Three" or "V6" or "V6-Strong" or "V6-StrongPair" or "V6-Fast" or "V6-Slow" or "V6-Reduced" or "V6-StandardBase" or "V7" or "V7-Open" or "V7-Fast" or "V7-Slow")))
+                {
+                    <tr><td>@Label(r.Profile)</td>
+                    @foreach(var key in new[]{"Down","Flat","Up","Unknown"})
+                    {
+                        <td>@BucketText(r.Regimes!.GetValueOrDefault(key))</td>
+                    }
+                    </tr>
+                }
+                </tbody></table></div>
+        }
+    }
+    @if(report.Version==4)
+    {
+        <h2>Recovery · fixed profiles</h2>
+        <div class="profiles">
+            @foreach(var i in Enumerable.Range(0,3))
+            {
+                <button @onclick="()=>Tune.InvokeAsync(Jobs.Recovery(i))">Draft @Strategies.Profiles[i]</button>
+            }
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.Recovery(single:true))">Draft One</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.RecoveryThree())">Draft Three</button>
+            <button @onclick="()=>Tune.InvokeAsync(Jobs.RecoveryThree(core:true))">Draft Core</button>
+        </div>
+        <small>Fast clears one prior high. Standard clears two. Slow also requires an 8% decline. One limits Standard to a single open position. Three trades Standard on BTC, ETH and SOL. Core uses Slow on those three pairs with one open position.</small>
+        var annual=reports.Values.Where(b=>b.Version==4).SelectMany(b=>b.Results)
+            .Where(r=>r.Days==365 && r.Profile=="Recovery").Distinct().OrderByDescending(r=>r.End).ToArray();
+        @if(annual.Length>0)
+        {
+            <h3>Standard · 365-day checks</h3>
+            <small>Periods may overlap. Repeated testing on the same data can overstate performance.</small>
+            @foreach(var r in annual)
+            {
+                <article><div><b>Ending @r.End · @r.Return_pct.ToString("F2")%</b>
+                <small>@r.Trades trades · @r.Drawdown_pct.ToString("F2")% drawdown · @r.Net_USDT.ToString("F2") USDT net</small></div></article>
+            }
+        }
+    }
+    @if(report.Version is 2 or 3)
+    {
+        var paper=PaperPath(report);
+        <h2>Automatic paper validation</h2>
+        @if(File.Exists(paper))
+        {
+            var p=JsonSerializer.Deserialize<Paper>(File.ReadAllText(paper))!;
+            <article><div><b>@p.Status · @p.Net.ToString("F2") USDT · @p.Trades closed · @p.Open open</b>
+            <small>Entry window ends @p.End.UtcDateTime.ToString("yyyy-MM-dd HH:mm") UTC · Last update @p.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm") UTC</small></div></article>
+        }
+        else {<p>@(report.Schedule.Last().Enabled==true?"No validation report for this run. An active trial keeps its slot until completion.":"No qualifying candidate in the last window.")</p>}
+    }
+    @if(!report.Results.Any(r=>r.Days==days))
+    {
+        <p role="status">This run did not test @days days. Choose a longer run or start an optimization.</p>
+    }
+    <h2>Strategy leaderboard · @days days ending @end UTC</h2>
+    <small>Ranked by net return after fees. A dash indicates missing data or no losses. Low trade counts limit comparisons.</small>
+    <div class="scroll">
+    <table>
+        <thead><tr><th>Strategy</th><th>Return</th><th>Net USDT</th><th>Drawdown</th><th>Trades</th><th>Profit factor</th><th>Fees</th><th>Wins</th></tr></thead>
+        <tbody>
+        @foreach(var r in Results(report,end))
+        {
+            <tr class="@(r.Profile==(report.Version==4?"Recovery":report.Version>=2?$"V{report.Version}":"Optimizer")?"focus":"")"><td>@Label(r.Profile)</td>
+            <td>@r.Return_pct.ToString("F2")%</td><td>@r.Net_USDT.ToString("F2")</td><td>@r.Drawdown_pct.ToString("F2")%</td>
+            <td>@r.Trades</td><td>@(r.PF?.ToString("F2")??"—")</td><td>@(r.Fees_USDT?.ToString("F2")??"—")</td><td>@(r.Wins?.ToString()??"—")</td></tr>
+        }
+        </tbody>
+    </table>
+    </div>
+    @if(report.Version<4)
+    {
+    <h2>Training selections</h2>
+    <small>Score rewards return and profit factor, penalizes drawdown and fewer than ten trades. V2 uses family-specific entry and exit thresholds.</small>
+    }
+    @foreach(var s in report.Schedule.Where(s=>DateOnly.Parse(s.Start)>=DateOnly.Parse(end).AddDays(-days)).Reverse())
+    {
+        <article><div>
+        @if(report.Version==3 && s.Families!=null)
+        {
+            <b>Effective @s.Start UTC · @(s.Enabled==true?string.Join(" + ",s.Families.Where(f=>f.Qualified==true).Select(f=>f.Family)):"Cash")</b>
+            @foreach(var f in s.Families)
+            {
+                <small>@f.Family · @(f.Qualified==true?"Included":"Rejected") · Buy @f.Buy · Sell @f.Sell · Top @f.Top · ADX ≥ @f.MinAdx · Fees ×@f.FeeMultiple</small>
+                <small>90 days @f.Return.ToString("F2")% · @(f.Months==null?"Failed first gate":string.Join(" / ",f.Months.Select(m=>$"{m.Net_USDT:F2} USDT ({m.Trades} trades)")))</small>
+            }
+        }
+        else
+        {
+        <b>Effective @s.Start UTC · @(s.Enabled==false?"Cash":s.Family??"Rotation") · Buy @s.Buy · Sell @s.Sell · Top @s.Top · Fees ×@s.FeeMultiple</b>
+        @if(s.Families!=null)
+        {
+            <small>Minimum ADX @s.MinAdx · @(s.Enabled==false?"Settings shown for rejected control only":"Selected")</small>
+            @foreach(var f in s.Families){<small>@f.Family · @f.Return.ToString("F2")% · @f.Trades trades · PF @(f.PF?.ToString("F2")??"—") · @(f.Enabled==true?"Eligible":"Rejected")</small>}
+        }
+        <small>Training only · @s.Trades trades · @s.Return.ToString("F2")% return · @s.Drawdown.ToString("F2")% drawdown · Score @s.Score.ToString("F2")</small>
+        }
+        </div>
+        @if(report.Version<2){<button @onclick="()=>Tune.InvokeAsync(Jobs.Rotation(s.Buy,s.Sell,s.Top,s.FeeMultiple))">Copy settings</button>}</article>
+    }
+}
+else
+{
+    <p>No completed optimizer runs. Check Backtesting for job status.</p>
+}
+@code {
+    [Parameter] public EventCallback<Bot> Tune {get;set;}
+    [Parameter] public List<Bot> RefreshToken {get;set;}=[];
+    string Root=>Settings["CONTROL"]??"/control";
+    int days=365;
+    string selected="",message="";
+    bool pending;
+    record Bucket(int Trades,decimal Net_USDT);
+    static string BucketText(Bucket? bucket)=>bucket==null?"—":bucket.Trades>0?$"{bucket.Net_USDT:F2} ({bucket.Trades})":"No entries";
+    record Result(string Profile,int Days,string End,decimal Return_pct,decimal Net_USDT,
+        decimal Drawdown_pct,int Trades,decimal? PF,decimal? Fees_USDT,int? Wins,Dictionary<string,Bucket>? Regimes,
+        Dictionary<string,Bucket>? RallyPairs,Dictionary<string,Bucket>? RallyBands,decimal[]? Blocks90,decimal[]? Blocks180);
+    record Step(string Start,int Buy,int Sell,int Top,decimal FeeMultiple,decimal Return,
+        decimal Drawdown,int Trades,decimal Score,string? Family,bool? Enabled,int MinAdx,decimal? PF,Step[]? Families,bool? Qualified,Result[]? Months);
+    record Board(Result[] Results,Step[] Schedule,int Version,string? Release);
+    string? export,exportName,exportBoard,approvalMessage;
+    void Approve(Board report,string profile)
+    {
+        export=null;
+        try
+        {
+            var rows=report.Results.Where(r=>r.Profile==profile)
+                .Select(r=>new Evidence(profile,r.Days,r.End,r.Return_pct,r.Drawdown_pct,r.Trades)).ToArray();
+            var package=Policy.Sign(report.Release,profile,rows);
+            exportName=$"{profile}-{Policy.Release}-{rows[0].End}";
+            exportBoard=selected;
+            export="data:application/json;base64,"+Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(package));
+            approvalMessage="";
+        }
+        catch(InvalidDataException){approvalMessage="Approval blocked. Check the four periods and thresholds above.";}
+    }
+    record Paper(string Status,decimal Net,int Trades,int Open,DateTimeOffset End,DateTimeOffset At);
+    string PausePath=>Path.Combine(Root,"validation.pause");
+    string PaperPath(Board report)
+    {
+        var step=JsonSerializer.Serialize(report.Schedule.Last());
+        return reports.Where(item=>item.Value.Version==report.Version &&
+                JsonSerializer.Serialize(item.Value.Schedule.Last())==step)
+            .Select(item=>Path.Combine(Root,item.Key+".paper")).FirstOrDefault(File.Exists)
+            ?? Path.Combine(Root,selected+".paper");
+    }
+    void ToggleValidation()
+    {
+        if(File.Exists(PausePath))File.Delete(PausePath);
+        else File.WriteAllText(PausePath,"Paused");
+    }
+    static string Label(string profile)=>profile switch {
+        "V7"=>"Pulse · Standard", "V7-Fast"=>"Pulse · Fast", "V7-Slow"=>"Pulse · Slow",
+        "V7-Open"=>"Pulse · Open", "V7-Direct"=>"Pulse · Direct",
+        "V7-Cost"=>"Pulse · double fees", "V7-Lag"=>"Pulse · 15m delay",
+        "V7-Open-Cost"=>"Open · double fees", "V7-Open-Lag"=>"Open · 15m delay",
+        "V6"=>"Rally · Standard", "V6-Fast"=>"Rally · Fast", "V6-Slow"=>"Rally · Slow",
+        "V6-Reduced"=>"Rally · Reduced", "V6-Strong"=>"Rally · Strong", "V6-StandardBase"=>"Rally · Standard base",
+        "V6-Cost"=>"Rally · double fees", "V6-Lag"=>"Rally · 15m delay",
+        "V6-Slow-Cost"=>"Slow · double fees", "V6-Slow-Lag"=>"Slow · 15m delay",
+        "V6-Strong-Cost"=>"Strong · double fees", "V6-Strong-Lag"=>"Strong · 15m delay",
+        "V6-StrongPair"=>"Rally · Strong Pair", "V6-StrongPair-Cost"=>"Strong Pair · double fees",
+        "V6-StrongPair-Lag"=>"Strong Pair · 15m delay",
+        "V5"=>"Rebound · Standard", "V5-Fast"=>"Rebound · Fast", "V5-Slow"=>"Rebound · Slow",
+        "V5-One"=>"Rebound · One", "V5-Cost"=>"Rebound · double fees", "V5-Lag"=>"Rebound · 15m delay",
+        "V5-NoGate"=>"Rebound · no BTC filter",
+        "V5-Shared"=>"Rebound · Shared", "V5-Shared-Cost"=>"Shared · double fees", "V5-Shared-Lag"=>"Shared · 15m delay",
+        "Recovery"=>"Recovery · Standard", "Recovery-Cost"=>"Standard · double fees",
+        "Recovery-Lag"=>"Standard · 15m delay", "Recovery-Three"=>"Recovery · Three",
+        "Trend-paper"=>"Trend · paper settings", "Reversion-paper"=>"Reversion · paper settings",
+        "Momentum-paper"=>"Momentum · paper settings",
+        "Recovery-One"=>"Recovery · One", "Recovery-Fast"=>"Recovery · Fast", "Recovery-Slow"=>"Recovery · Slow",
+        "Core"=>"Recovery · Core", "Core-Cost"=>"Core · double fees", "Core-Lag"=>"Core · 15m delay",
+        "V3"=>"Optimizer v3", "V3-Fixed"=>"V3 · fixed stake", "V3-NoKill"=>"V3 · no loss pause",
+        "V3-NoLock"=>"V3 · no profit lock", "V3-Solo"=>"V3 · single strategy",
+        "V3-NoScreen"=>"V3 · no monthly screen", "V3-RiskOnly"=>"V2 · risk sizing only",
+        "NoFeeGate"=>"V1 · fee filter off", "Optimizer"=>"Optimizer v1",
+        "V2"=>"Optimizer v2", "V2-Three"=>"V2 · three pairs", "V2-Unrestricted"=>"V2 · allow rejected windows", _=>profile};
+    IEnumerable<Result> Results(Board report,string end)=>report.Results
+        .Concat(reports.Values.Where(b=>b.Version!=report.Version).SelectMany(b=>b.Results))
+        .Concat(history).Where(r=>r.Days==days && r.End==end)
+        .DistinctBy(r=>r with {Regimes=null,RallyPairs=null,RallyBands=null,Blocks90=null,Blocks180=null}).OrderByDescending(r=>r.Return_pct);
+    Dictionary<string,Board> reports=new();
+    List<Result> history=[];
+    protected override void OnParametersSet()
+    {
+        history.Clear();
+        reports.Clear();
+        foreach(var file in Directory.GetFiles(Root,"*.board").OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            var board=JsonSerializer.Deserialize<Board>(File.ReadAllText(file))!;
+            if(board.Schedule.Length==0 && board.Version is not (4 or 5 or 6 or 7))history.AddRange(board.Results);
+            else reports[Path.GetFileNameWithoutExtension(file)]=board;
+        }
+        if(!reports.ContainsKey(selected))
+        {
+            selected=reports.Keys.FirstOrDefault()??"";
+            SelectPeriod();
+        }
+        var running=Directory.GetFiles(Root,"*.job").Any(path=>!File.Exists(Path.ChangeExtension(path,"result"))
+            && File.ReadAllText(path).Contains("\"Optimize\":true"));
+        if(pending && !running)
+        {
+            selected=reports.Keys.FirstOrDefault()??"";
+            SelectPeriod();
+            message="Job finished. Check Backtesting for details.";
+        }
+        pending=running;
+    }
+    void SelectPeriod()
+    {
+        if(reports.TryGetValue(selected,out var report))days=report.Results.Max(r=>r.Days);
+    }
+    void Queue(int version)
+    {
+        if(pending)return;
+        Jobs.Queue(Root,version switch {7=>Jobs.Pulse(),6=>Jobs.Rally(),5=>Jobs.Rebound(),4=>Jobs.Recovery(),_=>Jobs.Rotation()},days,optimize:true,version:version);
+        pending=true;
+        message="Optimization queued. Results refresh automatically.";
+    }
+}
